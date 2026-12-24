@@ -17,6 +17,7 @@ Notes on various shells, shell commands, programs, and resources used in VFX pro
   - [Fractional F-Stops](#fractional-f-stops)
   - [ND Optical Density to Stops](#nd-optical-density-to-stops)
   - [TMI to RGB Gain](#tmi-to-rgb-gain)
+  - [Kelvin Color Temperature to RGB](#kelvin-color-temperature)
 - [Resources](#resources)
   - [Color](#color)
   - [Delivery](#delivery)
@@ -655,6 +656,99 @@ R_gain = G_gain = B_gain = 1 + I
 For I = 0.25, the RGB gains are (1.25, 1.25, 1.25).
 
 Apply the selected gain to each linear RGB channel by multiplication. This is a creative control recipe, not a physical color-temperature (Kelvin) conversion, a chromatic adaptation transform or a guarantee of constant luminance. The look depends on the working RGB space. Extreme offsets can produce negative gains; choose appropriate control ranges rather than assuming these equations clamp values. The intensity control is a linear gain offset, not an exposure-stop offset.
+
+
+<a id="kelvin-color-temperature"></a>
+### Kelvin Color Temperature to RGB
+
+Convert a blackbody color temperature to an approximate light color in a specified RGB color space. The polynomial fit is valid for 1667–25000 K. It estimates the CIE 1931 Planckian locus; actual daylight, fluorescent and LED illuminants may have a different chromaticity or spectral distribution at the same correlated color temperature (CCT).
+
+**1. Kelvin to CIE xy**
+
+Using the [Kang et al. (2002) approximation](https://colour.readthedocs.io/en/master/_modules/colour/temperature/kang2002.html), with T in Kelvin and u = 1000 / T:
+
+```text
+1667 <= T <= 4000:
+    x = -0.2661239*u^3 - 0.2343589*u^2 + 0.8776956*u + 0.179910
+
+4000 < T <= 25000:
+    x = -3.0258469*u^3 + 2.1070379*u^2 + 0.2226347*u + 0.24039
+
+1667 <= T <= 2222:
+    y = -1.1063814*x^3 - 1.34811020*x^2 + 2.18555832*x - 0.20219683
+
+2222 < T <= 4000:
+    y = -0.9549476*x^3 - 1.37418593*x^2 + 2.09137015*x - 0.16748867
+
+4000 < T <= 25000:
+    y = 3.0817580*x^3 - 5.8733867*x^2 + 3.75112997*x - 0.37001483
+```
+
+Here ^ denotes exponentiation. Do not extrapolate the fit outside its stated range. The xy values describe chromaticity, not intensity or a separate green/magenta tint.
+
+**2. CIE xy to XYZ and linear RGB**
+
+Normalize luminance Y to 1 for a relative light color:
+
+```text
+X = x / y
+Y = 1
+Z = (1 - x - y) / y
+
+RGB_linear = M * [X, Y, Z]^T
+```
+
+Choose the XYZ-to-RGB matrix M for the working space. These matrices use column vectors and are rounded to six decimal places:
+
+```text
+Linear sRGB / Rec.709 primaries (D65):
+M = [[ 3.240970, -1.537383, -0.498611],
+     [-0.969244,  1.875968,  0.041555],
+     [ 0.055630, -0.203977,  1.056972]]
+
+ACEScg / AP1 primaries (ACES white):
+M = [[ 1.641023, -0.324803, -0.236425],
+     [-0.663663,  1.615332,  0.016756],
+     [ 0.011722, -0.008284,  0.988395]]
+```
+
+Matrix references: [W3C linear sRGB conversion](https://www.w3.org/TR/css-color-4/) and [ACEScg specification](https://docs.acescentral.com/encodings/acescg/) (AP1 primaries and ACES white point used to derive the second matrix). No chromatic adaptation is applied in this step: the goal is to represent the illuminant's color, not neutralize it.
+
+| Kelvin | CIE x | CIE y | Linear sRGB (Y = 1) | ACEScg (Y = 1) |
+| ---: | ---: | ---: | --- | --- |
+| 3200 | 0.423182 | 0.399078 | (1.677, 0.867, 0.326) | (1.310, 0.919, 0.444) |
+| 6500 | 0.313494 | 0.323663 | (1.043, 0.984, 1.035) | (1.000, 0.991, 1.111) |
+| 10000 | 0.280698 | 0.288306 | (0.873, 0.994, 1.430) | (0.919, 0.994, 1.481) |
+
+A 6500 K blackbody is not exactly D65. The ACES white point is also distinct from a 6000 K blackbody. Keep unclipped floating-point RGB values for scene-linear work; some illuminants are outside the chosen RGB gamut.
+
+**3. Optional display swatch**
+
+For a simple illustrative sRGB swatch only, normalize the linear sRGB triplet by its largest channel, clamp to [0, 1], then apply the sRGB transfer function per channel c:
+
+```text
+c <= 0.0031308:  encoded = 12.92*c
+c >  0.0031308:  encoded = 1.055*c^(1/2.4) - 0.055
+```
+
+For example, 3200 K gives approximately (1.000, 0.746, 0.478) in encoded sRGB. This normalization and clipping are for display illustration, not for applying to scene-linear imagery.
+
+**4. White balance (source to target)**
+
+The RGB triplets above describe light color, not correction gains. To neutralize an estimated source white or adapt it to another white, use a chromatic adaptation matrix, such as Bradford. Convert source and destination chromaticities to W_src and W_dst in XYZ, both with Y = 1.
+
+```text
+B = [[ 0.8951,  0.2664, -0.1614],
+     [-0.7502,  1.7135,  0.0367],
+     [ 0.0389, -0.0685,  1.0296]]
+
+ratio = (B * W_dst) / (B * W_src)  # component-wise division
+C_XYZ = inverse(B) * diag(ratio) * B
+C_RGB = M * C_XYZ * inverse(M)
+RGB_corrected = C_RGB * RGB_linear
+```
+
+Here diag builds a diagonal matrix from the ratio vector; all other products are matrix or matrix-vector multiplication. For an ACEScg white-balance example, adapting a 3200 K source white to the ACES reference white (x = 0.32168, y = 0.33767) maps approximately (1.310, 0.919, 0.444) to (1, 1, 1). Identical source and destination whites produce the identity transform. This operates on linear RGB, not log or display-encoded values. For camera-specific white balance, use the camera's calibration and known ingest/color-management transforms; a Kelvin estimate alone cannot reconstruct the actual illuminant or camera response. See [Colour's chromatic adaptation reference](https://colour.readthedocs.io/en/latest/generated/colour.adaptation.matrix_chromatic_adaptation_VonKries.html).
 
 <a id="resources"></a>
 ## Resources
