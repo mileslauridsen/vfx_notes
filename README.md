@@ -14,6 +14,9 @@ Notes on various shells, shell commands, programs, and resources used in VFX pro
 - [Formulas](#formulas)
   - [Focal Length](#focal-length)
   - [Canon EXIF data](#canon-exif-data)
+  - [Fractional F-Stops](#fractional-f-stops)
+  - [ND Optical Density to Stops](#nd-optical-density-to-stops)
+  - [TMI to RGB Gain](#tmi-to-rgb-gain)
 - [Resources](#resources)
   - [Color](#color)
   - [Delivery](#delivery)
@@ -565,6 +568,93 @@ sqrt(2^value)
 ```
 sqrt(2^8) = 16
 ```
+
+
+<a id="fractional-f-stops"></a>
+### Fractional F-Stops
+
+Calculate a new aperture f-number from a starting f-number and an offset in exposure stops. In the formulas below, ^ denotes exponentiation, not Python's XOR operator.
+
+```text
+new_fstop = sqrt(2^(log2(fstop^2) + fraction))
+
+# Equivalent simplified form:
+new_fstop = fstop * 2^(fraction / 2)
+```
+
+- **fstop**: Starting f-number (positive, dimensionless).
+- **fraction**: Signed stop offset. Positive values stop down (higher f-number, less light); negative values open up (lower f-number, more light), assuming camera exposure settings and lens transmission are otherwise unchanged.
+
+Examples:
+
+- f/4 and +1/3 stop: f/4.490 (approximately f/4.5).
+- f/4 and +1 stop: f/5.657 (conventional displayed f/5.6).
+- f/4 and -1 stop: f/2.828 (approximately f/2.8).
+
+The results are ideal f-numbers; cameras often display rounded values. See [Canon's definition of f-number](https://support.usa.canon.com/kb/index?id=ART157200&page=content).
+
+<a id="nd-optical-density-to-stops"></a>
+### ND Optical Density to Stops
+
+Convert neutral density filter optical density (OD) to the number of exposure stops lost.
+
+```text
+stops = log(10^density) / log(2)
+
+# Equivalent simplified form:
+stops = density * log2(10)
+transmission = 10^(-density)
+```
+
+- **density**: Optical density (non-negative, dimensionless).
+- **stops**: Positive light reduction in stops.
+- **transmission**: Fraction of incident light transmitted (multiply by 100 for percent).
+
+Use the same base for both logarithms in the first equation.
+
+| Optical density | Stops lost (approx.) | Transmission (approx.) |
+| --- | ---: | ---: |
+| 0.3 | 1.00 | 50.12% |
+| 0.6 | 1.99 | 25.12% |
+| 0.9 | 2.99 | 12.59% |
+| 1.2 | 3.99 | 6.31% |
+
+To estimate the exposure compensation for a filter, add the corresponding number of exposure stops using aperture, shutter time or sensitivity as appropriate. See [Edmund Optics' neutral density filter reference](https://www.edmundoptics.com/knowledge-center/application-notes/optics/understanding-neutral-density-filters/).
+
+<a id="tmi-to-rgb-gain"></a>
+### Temperature / Magenta / Intensity (TMI) to RGB Gain
+
+A simple channel-gain recipe for artistic color and intensity adjustments. The controls are dimensionless offsets, with zero as the neutral setting and gain 1.0 as no change. The three controls below are defined independently.
+
+**Temperature (T)**
+
+```text
+R_gain = 1 - T / 2
+G_gain = 1
+B_gain = 1 + T / 2
+```
+
+Positive T increases blue and reduces red (a cooler bias). For T = 0.4, the RGB gains are (0.8, 1.0, 1.2).
+
+**Magenta / Green (M)**
+
+```text
+R_gain = 1 + M / 3
+G_gain = 1 - M * 2 / 3
+B_gain = 1 + M / 3
+```
+
+Positive M increases red and blue relative to green. For M = 0.3, the RGB gains are (1.1, 0.8, 1.1).
+
+**Intensity (I)**
+
+```text
+R_gain = G_gain = B_gain = 1 + I
+```
+
+For I = 0.25, the RGB gains are (1.25, 1.25, 1.25).
+
+Apply the selected gain to each linear RGB channel by multiplication. This is a creative control recipe, not a physical color-temperature (Kelvin) conversion, a chromatic adaptation transform or a guarantee of constant luminance. The look depends on the working RGB space. Extreme offsets can produce negative gains; choose appropriate control ranges rather than assuming these equations clamp values. The intensity control is a linear gain offset, not an exposure-stop offset.
 
 <a id="resources"></a>
 ## Resources
