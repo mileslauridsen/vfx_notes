@@ -336,75 +336,109 @@ alias ls_all 'ls -l'
 <a id="python-nuke"></a>
 ### Python
 
-Example of iterating through selected nodes
+These examples target Python 3 in modern Nuke versions. Run them in Nuke's Script Editor or a Nuke Python session. For standalone scripts that run inside Nuke, import the module first.
+
 ```python
-for n in nuke.selectedNodes():
-    print(n.name())
+import nuke
 ```
 
-Same example but only using a specific node class
+Example of iterating through selected nodes in the current group:
+
 ```python
-for n in nuke.selectedNodes("Camera2"):
-    print(n.name())
+for node in nuke.selectedNodes():
+    print(node.name())
 ```
 
-Get current script path
+Filter selected nodes by class:
+
 ```python
-print nuke.root().name()
+for node in nuke.selectedNodes("Camera2"):
+    print(node.name())
 ```
 
-Get selected node class
+Get the current script path (an unsaved script may return a default name):
+
 ```python
-print nuke.selectedNode().Class()
+print(nuke.root().name())
 ```
 
-Looking through all nodes
+Get the class of a selected node. Check that the selection is not empty before accessing it:
+
 ```python
-for n in nuke.allNodes():
-    if n.Class() == "Read":
-        print(n.name())
+if nuke.selectedNodes():
+    print(nuke.selectedNode().Class())
 ```
 
-Select a node by name
+Find Read nodes in the current group:
+
 ```python
-nuke.toNode("Noise1")
+for node in nuke.allNodes("Read"):
+    print(node.name())
 ```
 
-Running tcl commands in python
+To include Read nodes inside nested groups from the root, use recursive traversal:
+
 ```python
-nuke.tcl("value label")
+for node in nuke.allNodes("Read", group=nuke.root(), recurseGroups=True):
+    print(node.fullName())
 ```
 
-Setting defaults in menu.py or init.py. http://docs.thefoundry.co.uk/nuke/63/pythondevguide/basics.html
+Look up an existing node by name and make it the only selected node in its group. Looking it up alone does not select it:
+
+```python
+node = nuke.toNode("Noise1")
+if node is not None:
+    node.selectOnly()
+```
+
+Run a Tcl command from Python. This example assumes a node named Blur1 exists in the current context:
+
+```python
+print(nuke.tcl("value", "Blur1.size"))
+```
+
+Set defaults for newly created nodes in init.py (GUI and terminal sessions) or menu.py (GUI only). See the [Foundry guide to setting default values](https://learn.foundry.com/nuke/content/comp_environment/configuring_nuke/setting_default_parameter_values.html).
+
 ```python
 nuke.knobDefault("Blur.size", "20")
-nuke.knobDefault("Read.exr.compression", "2")
 ```
 
-Return an expression on a knob if it eists
+File-format-specific defaults use class.format.knob; consult the available options in your Nuke version before setting an enumeration default.
+
+Read the expression from channel 0 of an animatable numeric knob (for example, the size knob on Blur1). The animation curve contains the expression; toScript() instead produces the knob's serialized Nuke script representation.
+
 ```python
-if knob.hasExpression():
-    origExpression = knob.toScript()
+node = nuke.toNode("Blur1")
+if node is not None:
+    knob = node["size"]
+    if knob.hasExpression(0):
+        curve = knob.animation(0)
+        if curve is not None:
+            print(curve.expression())
 ```
 
-List all knobs on a node
+List knob names on all selected nodes. selectedNodes() returns a list; knobs() belongs to an individual node:
+
 ```python
-for n in nuke.selectedNodes().knobs():
-    print(n)
+for node in nuke.selectedNodes():
+    for knob_name in node.knobs():
+        print(node.name(), knob_name)
 ```
 
-When to use / when not to use:
-- Use `print(...)` syntax for Python 3 compatibility (current Nuke versions are Python 3-based).
-- Avoid Python 2 `print` statements (`print x`) unless maintaining legacy scripts on older Nuke/Python 2 environments.
+Set the postage stamp value on all immediate Read children of selected Group nodes. This edits the script; use an undo group so the operation can be reverted together.
 
-Set value on all Read nodes within a selected group
 ```python
-for n in nuke.selectedNodes():
-    if n.Class() == "Group":
-        for s in n.nodes():
-            if s.Class() == "Read":
-                s['postage_stamp'].setValue(True)
+nuke.Undo.begin("Enable Read postage stamps")
+try:
+    for group in nuke.selectedNodes("Group"):
+        for node in group.nodes():
+            if node.Class() == "Read":
+                node["postage_stamp"].setValue(True)
+finally:
+    nuke.Undo.end()
 ```
+
+Use the [Nuke Python API Reference](https://learn.foundry.com/nuke/developers/latest/pythondevguide/) for version-specific behavior.
 
 <a id="tcl-nuke"></a>
 ### Tcl
@@ -419,7 +453,7 @@ $gui ? 1 : 16 #scanline render
 
 Use python wrapped in tcl
 ```
-[python nuke.tcl("value gain")]
+[python nuke.tcl("value", "gain")]
 ```
 
 Check node directly above this one and return some values for a knob:
@@ -504,14 +538,14 @@ abs(rint(TimeWarp1.lookup)-TimeWarp1.lookup) > 0.15 ? 1:0
 ```
 
 Using TCL lindex and split to get a specific portion of a file path
-In this case we split the directory separator "/" and choose the 3rd item in the resulting list
+In this case we split on the directory separator "/" and choose index 3 (the fourth item in the resulting list). A leading slash produces an empty first element.
 ```
 [ lindex [split [value [topnode].file] / ] 3 ]
 ```
 
-Normalize
+Normalize (assuming valuesMax is greater than valuesMin)
 ```
-(value - valuesMin)/(ValuesMax - valuesMin)
+(value - valuesMin)/(valuesMax - valuesMin)
 ```
 
 
